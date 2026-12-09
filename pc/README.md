@@ -1,10 +1,11 @@
 # LumenIPTV
 
-Reproductor IPTV **nativo de escritorio** para Windows escrito en **Rust** (`eframe`/`egui`) con motor de reproducción **LibVLC**.
+Reproductor IPTV **nativo de escritorio** para Windows escrito en **Rust** (`eframe`/`egui` con backend GPU **`wgpu` DirectX 12**) y motor de reproducción **LibVLC**.
 
 ## Características principales
 
-- **100% Nativo (sin navegador ni WebView):** Interfaz GPU en Rust + motor nativo LibVLC 3.x cargado dinámicamente.
+- **100% Nativo (sin navegador ni WebView):** Interfaz GPU DirectX 12 en Rust (`wgpu` + `vsync`, sin *flickering* en monitores de alta tasa de refresco) + motor nativo LibVLC 3.x cargado dinámicamente con pool de buffers RGBA.
+- **Instalador autocontenido:** `LumenIPTV-Setup-v1.4.0-x64.exe` incluye un runtime privado filtrado de LibVLC 64-bit e icono nativo Cinema Glass, por lo que el usuario final **no necesita instalar VLC aparte**.
 - **Listas M3U / M3U8:**
   - Carga por **URL** (HTTP/HTTPS) o **archivo local** (`.m3u` / `.m3u8`), con soporte de arrastrar y soltar (*drag & drop*).
   - Soporte de etiquetas `#EXTINF` (`tvg-logo`, `group-title`, `tvg-id`, `tvg-name`), `#EXTGRP`, `#EXTVLCOPT` (`http-user-agent`, `http-referrer`) y `#KODIPROP`.
@@ -37,7 +38,7 @@ cargo build --release
 .\target\release\lumen-iptv.exe
 
 # Generar instalador autocontenido de Windows (con Inno Setup 6 y runtime LibVLC filtrado)
-.\installer\build_installer.ps1 -Version "1.2.0"
+.\installer\build_installer.ps1 -Version "1.4.0"
 ```
 
 ## Atajos de teclado
