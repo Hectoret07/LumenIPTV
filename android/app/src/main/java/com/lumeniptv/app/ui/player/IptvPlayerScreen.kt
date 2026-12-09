@@ -275,12 +275,15 @@ fun IptvPlayerScreen(
         exoPlayer.playWhenReady = !castState.isConnected
     }
 
-    // Pause local player and automatically cast channel when connected to a TV
+    // Stop local player (frees single-connection IPTV slots) and cast channel when connected to a TV
     LaunchedEffect(castState.isConnected, channel.id) {
         if (castState.isConnected) {
-            exoPlayer.pause()
+            exoPlayer.stop()
             castController.castChannel(channel, isLive = !isSeekable)
         } else {
+            if (exoPlayer.playbackState == Player.STATE_IDLE) {
+                exoPlayer.prepare()
+            }
             exoPlayer.playWhenReady = true
         }
     }
@@ -459,6 +462,14 @@ fun IptvPlayerScreen(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium
                     )
+                    castState.statusMessage?.let { statusMsg ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = statusMsg,
+                            color = LumenColors.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
@@ -473,6 +484,18 @@ fun IptvPlayerScreen(
                                 if (castState.isRemotePlaying) "Pausar TV" else "Reanudar TV",
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                        Button(
+                            onClick = {
+                                castController.castChannel(channel, isLive = !isSeekable)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LumenColors.Surface,
+                                contentColor = LumenColors.Accent
+                            ),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Reenviar")
                         }
                         Button(
                             onClick = { castController.disconnect() },
@@ -1101,6 +1124,7 @@ fun IptvPlayerScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
                                             .clickable {
+                                                exoPlayer.stop()
                                                 castController.selectDevice(
                                                     deviceId = device.id,
                                                     channel = channel,

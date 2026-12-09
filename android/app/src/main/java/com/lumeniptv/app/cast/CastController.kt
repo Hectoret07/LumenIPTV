@@ -2,22 +2,28 @@ package com.lumeniptv.app.cast
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.mediarouter.media.MediaControlIntent
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastMediaControlIntent
+import com.google.android.gms.cast.HlsSegmentFormat
+import com.google.android.gms.cast.HlsVideoSegmentFormat
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import com.lumeniptv.app.data.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
+import java.util.concurrent.Executors
 
 data class CastDeviceItem(
     val id: String,
@@ -32,12 +38,17 @@ data class CastUiState(
     val isConnecting: Boolean = false,
     val connectedDeviceName: String? = null,
     val isRemotePlaying: Boolean = false,
+    val isRemoteBuffering: Boolean = false,
     val availableDevices: List<CastDeviceItem> = emptyList(),
     val statusMessage: String? = null
 )
 
 class CastController(context: Context) {
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val localProxy = LocalCastProxy()
+
     private val _uiState = MutableStateFlow(CastUiState())
     val uiState: StateFlow<CastUiState> = _uiState.asStateFlow()
 
@@ -46,7 +57,45 @@ class CastController(context: Context) {
     private var routeSelector: MediaRouteSelector? = null
     private var pendingChannel: Channel? = null
     private var pendingIsLive: Boolean = true
+    private var attachedRemoteClient: RemoteMediaClient? = null
     private var isStarted = false
+
+    private val remoteCallback = object : RemoteMediaClient.Callback() {
+        override fun onStatusUpdated() {
+            val remote = attachedRemoteClient ?: return
+            val status = remote.mediaStatus ?: return
+            val state = status.playerState
+            val idleReason = status.idleReason
+
+            val msg = when (state) {
+                MediaStatus.PLAYER_STATE_PLAYING -> "Reproduciendo en la TV"
+                MediaStatus.PLAYER_STATE_BUFFERING -> "Cargando stream en la TV..."
+                MediaStatus.PLAYER_STATE_PAUSED -> "En pausa en la TV"
+                MediaStatus.PLAYER_STATE_IDLE -> when (idleReason) {
+                    MediaStatus.IDLE_REASON_ERROR ->
+                        "La TV no pudo decodificar este stream (error ${status.customData ?: "de formato/red"}). Prueba otro enlace o reenviar."
+                    MediaStatus.IDLE_REASON_FINISHED -> "Emisión finalizada en la TV"
+                    else -> _uiState.value.statusMessage
+                }
+                else -> _uiState.value.statusMessage
+            }
+
+            _uiState.value = _uiState.value.copy(
+                isRemotePlaying = state == MediaStatus.PLAYER_STATE_PLAYING,
+                isRemoteBuffering = state == MediaStatus.PLAYER_STATE_BUFFERING,
+                statusMessage = msg
+            )
+        }
+    }
+
+    private fun attachRemoteCallback(session: CastSession?) {
+        val prev = attachedRemoteClient
+        val next = session?.remoteMediaClient
+        if (prev === next) return
+        runCatching { prev?.unregisterCallback(remoteCallback) }
+        attachedRemoteClient = next
+        runCatching { next?.registerCallback(remoteCallback) }
+    }
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) {
@@ -58,6 +107,7 @@ class CastController(context: Context) {
 
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             val deviceName = session.castDevice?.friendlyName ?: "TV"
+            attachRemoteCallback(session)
             _uiState.value = _uiState.value.copy(
                 isConnected = true,
                 isConnecting = false,
@@ -65,12 +115,11 @@ class CastController(context: Context) {
                 statusMessage = "Conectado a $deviceName"
             )
             refreshRoutes()
-            pendingChannel?.let { ch ->
-                loadChannelOnRemote(session, ch, pendingIsLive)
-            }
         }
 
         override fun onSessionStartFailed(session: CastSession, error: Int) {
+            attachRemoteCallback(null)
+            localProxy.stopTsSegmenter()
             _uiState.value = _uiState.value.copy(
                 isConnected = false,
                 isConnecting = false,
@@ -83,10 +132,13 @@ class CastController(context: Context) {
         override fun onSessionEnding(session: CastSession) {}
 
         override fun onSessionEnded(session: CastSession, error: Int) {
+            attachRemoteCallback(null)
+            localProxy.stop()
             _uiState.value = _uiState.value.copy(
                 isConnected = false,
                 isConnecting = false,
                 isRemotePlaying = false,
+                isRemoteBuffering = false,
                 connectedDeviceName = null,
                 statusMessage = null
             )
@@ -99,6 +151,7 @@ class CastController(context: Context) {
 
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             val deviceName = session.castDevice?.friendlyName ?: "TV"
+            attachRemoteCallback(session)
             _uiState.value = _uiState.value.copy(
                 isConnected = true,
                 isConnecting = false,
@@ -109,6 +162,7 @@ class CastController(context: Context) {
         }
 
         override fun onSessionResumeFailed(session: CastSession, error: Int) {
+            attachRemoteCallback(null)
             _uiState.value = _uiState.value.copy(isConnecting = false, isConnected = false)
         }
 
@@ -174,6 +228,7 @@ class CastController(context: Context) {
         }
 
         val activeSession = ctx.sessionManager.currentCastSession
+        attachRemoteCallback(activeSession)
         _uiState.value = _uiState.value.copy(
             isCastFrameworkAvailable = true,
             isConnected = activeSession?.isConnected == true,
@@ -186,6 +241,11 @@ class CastController(context: Context) {
     fun stop() {
         if (!isStarted) return
         isStarted = false
+        attachRemoteCallback(null)
+        // Keep proxy alive only while an active Cast session exists; stop if disconnected
+        if (castContext?.sessionManager?.currentCastSession?.isConnected != true) {
+            localProxy.stop()
+        }
         runCatching {
             mediaRouter?.removeCallback(routerCallback)
             castContext?.sessionManager?.removeSessionManagerListener(
@@ -249,6 +309,8 @@ class CastController(context: Context) {
     }
 
     fun disconnect() {
+        attachRemoteCallback(null)
+        localProxy.stop()
         runCatching {
             castContext?.sessionManager?.endCurrentSession(true)
             mediaRouter?.let { router ->
@@ -259,6 +321,7 @@ class CastController(context: Context) {
             isConnected = false,
             isConnecting = false,
             isRemotePlaying = false,
+            isRemoteBuffering = false,
             connectedDeviceName = null,
             statusMessage = null
         )
@@ -266,46 +329,79 @@ class CastController(context: Context) {
     }
 
     private fun loadChannelOnRemote(session: CastSession, channel: Channel, isLive: Boolean) {
-        val remote = session.remoteMediaClient ?: return
-        val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_GENERIC).apply {
-            putString(MediaMetadata.KEY_TITLE, channel.name)
-            putString(MediaMetadata.KEY_SUBTITLE, channel.group)
-            channel.logo?.takeIf { it.startsWith("http") }?.let { logoUrl ->
-                addImage(WebImage(Uri.parse(logoUrl)))
-            }
-        }
-
-        val contentType = guessCastMimeType(channel.url)
-        val streamType = if (isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED
-
-        val mediaInfo = MediaInfo.Builder(channel.url)
-            .setStreamType(streamType)
-            .setContentType(contentType)
-            .setMetadata(metadata)
-            .build()
-
-        val loadRequest = MediaLoadRequestData.Builder()
-            .setMediaInfo(mediaInfo)
-            .setAutoplay(true)
-            .build()
-
-        remote.load(loadRequest)
+        val deviceName = session.castDevice?.friendlyName ?: "TV"
         _uiState.value = _uiState.value.copy(
-            isRemotePlaying = true,
-            statusMessage = "Transmitiendo ${channel.name} en ${session.castDevice?.friendlyName ?: "TV"}"
+            isRemoteBuffering = true,
+            statusMessage = "Preparando stream para $deviceName..."
         )
-    }
 
-    private fun guessCastMimeType(url: String): String {
-        val lower = url.lowercase(Locale.ROOT)
-        return when {
-            lower.contains(".m3u8") || lower.contains("m3u8") -> "application/x-mpegurl"
-            lower.contains(".mpd") -> "application/dash+xml"
-            lower.contains(".mp4") -> "video/mp4"
-            lower.contains(".webm") -> "video/webm"
-            lower.contains(".mkv") -> "video/x-matroska"
-            lower.contains(".ts") -> "video/mp2t"
-            else -> "application/x-mpegurl"
+        bgExecutor.execute {
+            val prepared = runCatching {
+                localProxy.prepareChannel(
+                    url = channel.url,
+                    userAgent = channel.userAgent,
+                    referrer = channel.referrer,
+                    isLiveHint = isLive
+                )
+            }
+
+            mainHandler.post {
+                val activeSession = castContext?.sessionManager?.currentCastSession
+                val remote = activeSession?.remoteMediaClient ?: return@post
+                attachRemoteCallback(activeSession)
+
+                val media = prepared.getOrElse { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isRemoteBuffering = false,
+                        statusMessage = err.message ?: "No se pudo preparar el proxy local para la TV."
+                    )
+                    return@post
+                }
+
+                val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_GENERIC).apply {
+                    putString(MediaMetadata.KEY_TITLE, channel.name)
+                    putString(MediaMetadata.KEY_SUBTITLE, channel.group)
+                    channel.logo?.takeIf { it.startsWith("http") }?.let { logoUrl ->
+                        addImage(WebImage(Uri.parse(logoUrl)))
+                    }
+                }
+
+                val streamType = when (media.streamKind) {
+                    LocalCastProxy.StreamKind.MPEG_TS_LIVE -> MediaInfo.STREAM_TYPE_LIVE
+                    LocalCastProxy.StreamKind.HLS ->
+                        if (isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED
+                    LocalCastProxy.StreamKind.DIRECT_VOD -> MediaInfo.STREAM_TYPE_BUFFERED
+                }
+
+                val mediaInfoBuilder = MediaInfo.Builder(media.proxyUrl)
+                    .setStreamType(streamType)
+                    .setContentType(media.contentType)
+                    .setMetadata(metadata)
+
+                if (media.streamKind == LocalCastProxy.StreamKind.HLS ||
+                    media.streamKind == LocalCastProxy.StreamKind.MPEG_TS_LIVE
+                ) {
+                    mediaInfoBuilder.setHlsSegmentFormat(HlsSegmentFormat.TS)
+                    mediaInfoBuilder.setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
+                }
+
+                val loadRequest = MediaLoadRequestData.Builder()
+                    .setMediaInfo(mediaInfoBuilder.build())
+                    .setAutoplay(true)
+                    .build()
+
+                val modeLabel = when (media.streamKind) {
+                    LocalCastProxy.StreamKind.MPEG_TS_LIVE -> "TS → HLS en vivo"
+                    LocalCastProxy.StreamKind.HLS -> "HLS Proxy"
+                    LocalCastProxy.StreamKind.DIRECT_VOD -> "VOD Proxy"
+                }
+
+                remote.load(loadRequest)
+                _uiState.value = _uiState.value.copy(
+                    isRemoteBuffering = true,
+                    statusMessage = "Enviando ($modeLabel) a $deviceName..."
+                )
+            }
         }
     }
 }
