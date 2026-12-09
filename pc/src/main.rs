@@ -22,6 +22,7 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        vsync: true,
         ..Default::default()
     };
 

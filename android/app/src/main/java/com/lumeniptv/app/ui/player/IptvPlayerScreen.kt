@@ -1,11 +1,18 @@
 package com.lumeniptv.app.ui.player
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.provider.Settings
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,10 +26,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,9 +46,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -48,6 +61,7 @@ import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +79,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -103,6 +119,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.lumeniptv.app.R
+import com.lumeniptv.app.cast.CastController
 import com.lumeniptv.app.data.AspectRatioMode
 import com.lumeniptv.app.data.Channel
 import com.lumeniptv.app.ui.theme.LumenColors
@@ -122,7 +140,8 @@ private enum class PlayerSheet {
     NONE,
     AUDIO,
     SUBTITLES,
-    ASPECT
+    ASPECT,
+    CAST
 }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -162,6 +181,17 @@ fun IptvPlayerScreen(
     var activeSheet by remember { mutableStateOf(PlayerSheet.NONE) }
     var isLandscape by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
+
+    // Google Cast / MediaRouter controller
+    val castController = remember(context) { CastController(context) }
+    val castState by castController.uiState.collectAsState()
+
+    DisposableEffect(castController) {
+        castController.start()
+        onDispose {
+            castController.stop()
+        }
+    }
 
     // Immersive full screen & keep screen awake while watching
     DisposableEffect(Unit) {
@@ -242,7 +272,17 @@ fun IptvPlayerScreen(
 
         exoPlayer.setMediaItem(builder.build())
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = !castState.isConnected
+    }
+
+    // Pause local player and automatically cast channel when connected to a TV
+    LaunchedEffect(castState.isConnected, channel.id) {
+        if (castState.isConnected) {
+            exoPlayer.pause()
+            castController.castChannel(channel, isLive = !isSeekable)
+        } else {
+            exoPlayer.playWhenReady = true
+        }
     }
 
     // Player event listeners + cleanup
@@ -319,10 +359,11 @@ fun IptvPlayerScreen(
     }
 
     // Main Video Stage
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(LumenColors.Void)
+            .clipToBounds()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -331,22 +372,38 @@ fun IptvPlayerScreen(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Aspect Ratio Wrapper + Media3 PlayerView
+        // Aspect Ratio Wrapper + TextureView-backed Media3 PlayerView (prevents SurfaceView vertical stretch)
+        val stageW = maxWidth.value.coerceAtLeast(1f)
+        val stageH = maxHeight.value.coerceAtLeast(1f)
+        val stageRatio = stageW / stageH
+
         val videoModifier = when (aspectRatio) {
-            AspectRatioMode.RATIO_16_9 -> Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-            AspectRatioMode.RATIO_4_3 -> Modifier
-                .fillMaxWidth()
-                .aspectRatio(4f / 3f)
-            else -> Modifier.fillMaxSize()
+            AspectRatioMode.RATIO_16_9 -> {
+                val target = 16f / 9f
+                if (stageRatio > target) {
+                    Modifier.fillMaxHeight().aspectRatio(target).clipToBounds()
+                } else {
+                    Modifier.fillMaxWidth().aspectRatio(target).clipToBounds()
+                }
+            }
+            AspectRatioMode.RATIO_4_3 -> {
+                val target = 4f / 3f
+                if (stageRatio > target) {
+                    Modifier.fillMaxHeight().aspectRatio(target).clipToBounds()
+                } else {
+                    Modifier.fillMaxWidth().aspectRatio(target).clipToBounds()
+                }
+            }
+            else -> Modifier.fillMaxSize().clipToBounds()
         }
 
         AndroidView(
             modifier = videoModifier,
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.lumen_player_view, null, false) as PlayerView).apply {
                     useController = false
+                    clipChildren = true
+                    clipToPadding = true
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -368,8 +425,72 @@ fun IptvPlayerScreen(
             }
         )
 
+        // Casting Active Overlay Card
+        if (castState.isConnected) {
+            Surface(
+                modifier = Modifier
+                    .padding(24.dp)
+                    .fillMaxWidth(0.86f),
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xEC0C101A),
+                border = BorderStroke(1.dp, LumenColors.Accent.copy(alpha = 0.65f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CastConnected,
+                        contentDescription = "Transmitiendo",
+                        tint = LumenColors.Accent,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Transmitiendo a ${castState.connectedDeviceName ?: "TV"}",
+                        color = LumenColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = channel.name,
+                        color = LumenColors.Accent,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { castController.toggleRemotePlayPause() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LumenColors.Accent,
+                                contentColor = LumenColors.Void
+                            ),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                if (castState.isRemotePlaying) "Pausar TV" else "Reanudar TV",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = { castController.disconnect() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LumenColors.Surface,
+                                contentColor = LumenColors.TextPrimary
+                            ),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Desconectar")
+                        }
+                    }
+                }
+            }
+        }
+
         // Buffering Spinner
-        if (isBuffering && errorMessage == null) {
+        if (isBuffering && errorMessage == null && !castState.isConnected) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color(0xD90C101A),
@@ -552,6 +673,23 @@ fun IptvPlayerScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.width(6.dp))
+                        }
+
+                        IconButton(
+                            onClick = {
+                                castController.refreshRoutes()
+                                activeSheet = PlayerSheet.CAST
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (castState.isConnected) {
+                                    Icons.Filled.CastConnected
+                                } else {
+                                    Icons.Filled.Cast
+                                },
+                                contentDescription = "Transmitir a la TV",
+                                tint = if (castState.isConnected) LumenColors.Accent else LumenColors.TextPrimary
+                            )
                         }
 
                         IconButton(onClick = onToggleFavorite) {
@@ -878,6 +1016,237 @@ fun IptvPlayerScreen(
                         }
                     }
 
+                    PlayerSheet.CAST -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Transmitir a la TV",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LumenColors.TextPrimary
+                            )
+                            IconButton(onClick = { castController.refreshRoutes() }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Buscar dispositivos",
+                                    tint = LumenColors.Accent
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        if (castState.isConnected) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = LumenColors.ActiveTint,
+                                border = BorderStroke(1.dp, LumenColors.Accent.copy(alpha = 0.65f))
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = "Conectado a ${castState.connectedDeviceName ?: "TV"}",
+                                        color = LumenColors.Accent,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                castController.castChannel(channel, isLive = !isSeekable)
+                                                activeSheet = PlayerSheet.NONE
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = LumenColors.Accent,
+                                                contentColor = LumenColors.Void
+                                            ),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Enviar canal", fontWeight = FontWeight.Bold)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                castController.disconnect()
+                                                activeSheet = PlayerSheet.NONE
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = LumenColors.Surface,
+                                                contentColor = LumenColors.TextPrimary
+                                            ),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Desconectar")
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+
+                        if (castState.availableDevices.isNotEmpty()) {
+                            Text(
+                                text = "Chromecast / Google TV en tu red Wi-Fi",
+                                color = LumenColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                castState.availableDevices.forEach { device ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                castController.selectDevice(
+                                                    deviceId = device.id,
+                                                    channel = channel,
+                                                    isLive = !isSeekable
+                                                )
+                                                activeSheet = PlayerSheet.NONE
+                                            },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (device.isSelected) LumenColors.ActiveTint else LumenColors.Surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (device.isSelected) LumenColors.Accent.copy(alpha = 0.6f) else LumenColors.Hairline
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Tv,
+                                                contentDescription = null,
+                                                tint = if (device.isSelected) LumenColors.Accent else LumenColors.TextPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = device.name,
+                                                    color = if (device.isSelected) LumenColors.Accent else LumenColors.TextPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 14.sp
+                                                )
+                                                device.description?.let { desc ->
+                                                    Text(
+                                                        text = desc,
+                                                        color = LumenColors.TextSecondary,
+                                                        fontSize = 11.5.sp
+                                                    )
+                                                }
+                                            }
+                                            if (device.isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = "Conectado",
+                                                    tint = LumenColors.Accent,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = LumenColors.Surface,
+                                border = BorderStroke(1.dp, LumenColors.Hairline)
+                            ) {
+                                Text(
+                                    text = castState.statusMessage
+                                        ?: "Buscando dispositivos Chromecast / Google TV en tu Wi-Fi... Asegúrate de que el móvil y la TV estén en la misma red.",
+                                    color = LumenColors.TextSecondary,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = LumenColors.Hairline)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Text(
+                            text = "Otras formas de enviar a la TV",
+                            color = LumenColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // System Wireless Display / Miracast / Smart View
+                        CastActionRow(
+                            icon = Icons.Filled.Tv,
+                            title = "Transmitir pantalla (Miracast / Smart View)",
+                            subtitle = "Abre los ajustes de pantalla inalámbrica de Android",
+                            onClick = {
+                                activeSheet = PlayerSheet.NONE
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                                }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        "Este dispositivo no expone ajustes de Cast del sistema.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // External TV/DLNA/Cast app (Web Video Cast, BubbleUPnP, VLC...)
+                        CastActionRow(
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            title = "Abrir en app de TV / reproductor externo",
+                            subtitle = "Envía el enlace a Web Video Cast, BubbleUPnP, VLC u otra app",
+                            onClick = {
+                                activeSheet = PlayerSheet.NONE
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(Uri.parse(channel.url), "video/*")
+                                        putExtra("title", channel.name)
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(intent, "Enviar stream con...")
+                                    )
+                                }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        "No se encontró ninguna app externa compatible.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Copy stream URL
+                        CastActionRow(
+                            icon = Icons.Filled.ContentCopy,
+                            title = "Copiar enlace del canal",
+                            subtitle = channel.url,
+                            onClick = {
+                                val clipboard =
+                                    context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText(channel.name, channel.url)
+                                )
+                                Toast.makeText(context, "Enlace copiado", Toast.LENGTH_SHORT).show()
+                                activeSheet = PlayerSheet.NONE
+                            }
+                        )
+                    }
+
                     PlayerSheet.NONE -> {}
                 }
                 Spacer(modifier = Modifier.height(18.dp))
@@ -962,6 +1331,54 @@ private fun TrackOptionRow(
                     contentDescription = "Seleccionado",
                     tint = LumenColors.Accent,
                     modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CastActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = LumenColors.Surface,
+        border = BorderStroke(1.dp, LumenColors.Hairline)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = LumenColors.Accent,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = LumenColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp
+                )
+                Text(
+                    text = subtitle,
+                    color = LumenColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

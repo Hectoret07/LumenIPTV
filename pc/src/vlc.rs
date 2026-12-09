@@ -134,11 +134,11 @@ struct FrontFrame {
     seq: u64,
 }
 
-/// Triple-buffered RGBA video frame hub shared between LibVLC vout callbacks and the egui UI thread.
+/// Lock-safe pooled RGBA video frame hub shared between LibVLC vout callbacks and the egui UI thread.
 struct VideoFrameHub {
     width: AtomicU32,
     height: AtomicU32,
-    back: Mutex<Vec<u8>>,
+    pool: Mutex<Vec<Vec<u8>>>,
     front: Mutex<FrontFrame>,
     ctx: Mutex<Option<Context>>,
     has_frame: AtomicBool,
@@ -149,7 +149,7 @@ impl VideoFrameHub {
         Self {
             width: AtomicU32::new(0),
             height: AtomicU32::new(0),
-            back: Mutex::new(Vec::new()),
+            pool: Mutex::new(Vec::with_capacity(4)),
             front: Mutex::new(FrontFrame {
                 pixels: Vec::new(),
                 width: 0,
@@ -232,8 +232,10 @@ unsafe extern "C" fn vlc_video_format_cb(
     hub.height.store(h, Ordering::Relaxed);
 
     let buf_len = (w as usize) * (h as usize) * 4;
-    if let Ok(mut back) = hub.back.lock() {
-        back.resize(buf_len, 0);
+    if let Ok(mut pool) = hub.pool.lock() {
+        pool.clear();
+        pool.push(vec![0u8; buf_len]);
+        pool.push(vec![0u8; buf_len]);
     }
     if let Ok(mut front) = hub.front.lock() {
         front.pixels.resize(buf_len, 0);
@@ -253,38 +255,52 @@ unsafe extern "C" fn vlc_video_lock_cb(
     let h = hub.height.load(Ordering::Relaxed) as usize;
     let needed = (w * h * 4).max(16);
 
-    if let Ok(mut back) = hub.back.lock() {
-        if back.len() != needed {
-            back.resize(needed, 0);
-        }
-        *planes = back.as_mut_ptr() as *mut c_void;
+    let mut buf = hub
+        .pool
+        .lock()
+        .ok()
+        .and_then(|mut pool| pool.pop())
+        .unwrap_or_default();
+    if buf.len() != needed {
+        buf.resize(needed, 0);
     }
-    std::ptr::null_mut()
+
+    *planes = buf.as_mut_ptr() as *mut c_void;
+    Box::into_raw(Box::new(buf)) as *mut c_void
 }
 
 unsafe extern "C" fn vlc_video_unlock_cb(
-    _opaque: *mut c_void,
-    _picture: *mut c_void,
+    opaque: *mut c_void,
+    picture: *mut c_void,
     _planes: *const *mut c_void,
 ) {
+    if picture.is_null() {
+        return;
+    }
+    let hub = &*(opaque as *const VideoFrameHub);
+    let mut decoded = *Box::from_raw(picture as *mut Vec<u8>);
+    let w = hub.width.load(Ordering::Relaxed);
+    let h = hub.height.load(Ordering::Relaxed);
+
+    if w > 0 && h > 0 {
+        if let Ok(mut front) = hub.front.lock() {
+            std::mem::swap(&mut decoded, &mut front.pixels);
+            front.width = w;
+            front.height = h;
+            front.seq = front.seq.wrapping_add(1);
+            hub.has_frame.store(true, Ordering::Relaxed);
+        }
+    }
+
+    if let Ok(mut pool) = hub.pool.lock() {
+        if pool.len() < 4 {
+            pool.push(decoded);
+        }
+    }
 }
 
 unsafe extern "C" fn vlc_video_display_cb(opaque: *mut c_void, _picture: *mut c_void) {
     let hub = &*(opaque as *const VideoFrameHub);
-    let w = hub.width.load(Ordering::Relaxed);
-    let h = hub.height.load(Ordering::Relaxed);
-    if w == 0 || h == 0 {
-        return;
-    }
-
-    if let (Ok(mut back), Ok(mut front)) = (hub.back.lock(), hub.front.lock()) {
-        std::mem::swap(&mut *back, &mut front.pixels);
-        front.width = w;
-        front.height = h;
-        front.seq = front.seq.wrapping_add(1);
-        hub.has_frame.store(true, Ordering::Relaxed);
-    }
-
     if let Ok(guard) = hub.ctx.lock() {
         if let Some(ctx) = guard.as_ref() {
             ctx.request_repaint();

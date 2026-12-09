@@ -1,6 +1,6 @@
 [package]
 name = "lumen-iptv"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 description = "Reproductor IPTV nativo de escritorio en Rust con motor LibVLC"
 
@@ -8,7 +8,7 @@ description = "Reproductor IPTV nativo de escritorio en Rust con motor LibVLC"
 winres = "0.1"
 
 [dependencies]
-eframe = { version = "0.31", default-features = true }
+eframe = { version = "0.31", default-features = false, features = ["accesskit", "default_fonts", "wgpu"] }
 egui = "0.31"
 libloading = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "gzip", "deflate"] }
