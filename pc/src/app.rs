@@ -2138,7 +2138,7 @@ impl LumenApp {
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .fixed_size(Vec2::new(490.0, 420.0))
+                .fixed_size(Vec2::new(520.0, 470.0))
                 .show(ctx, |ui| {
                     ui.add_space(4.0);
                     ui.label(
@@ -2187,15 +2187,32 @@ impl LumenApp {
                     );
                     ui.add_space(6.0);
                     let mut delete_id: Option<String> = None;
-                    ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                    let mut copied_msg: Option<String> = None;
+                    ScrollArea::vertical().max_height(155.0).show(ui, |ui| {
                         for pl in &self.state.playlists {
+                            let (origin_text, copy_value) = match &pl.origin {
+                                PlaylistOrigin::Demo => {
+                                    ("Lista de prueba integrada".to_string(), None)
+                                }
+                                PlaylistOrigin::Url(u) => (u.clone(), Some(u.clone())),
+                                PlaylistOrigin::File(p) => {
+                                    let s = p.display().to_string();
+                                    (s.clone(), Some(s))
+                                }
+                            };
+
                             Frame::new()
                                 .fill(BG_SURFACE)
                                 .corner_radius(8.0)
-                                .inner_margin(Margin::symmetric(10, 6))
+                                .inner_margin(Margin::symmetric(10, 8))
+                                .stroke(Stroke::new(1.0_f32, HAIRLINE))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(RichText::new(&pl.name).color(TEXT_PRIMARY));
+                                        ui.label(
+                                            RichText::new(&pl.name)
+                                                .strong()
+                                                .color(TEXT_PRIMARY),
+                                        );
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                             if pl.origin != PlaylistOrigin::Demo
                                                 && ui
@@ -2214,12 +2231,48 @@ impl LumenApp {
                                             {
                                                 delete_id = Some(pl.id.clone());
                                             }
+                                            if let Some(ref val) = copy_value {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("Copiar")
+                                                                .size(11.5)
+                                                                .color(ACCENT),
+                                                        )
+                                                        .fill(Color32::from_rgba_unmultiplied(
+                                                            56, 189, 248, 24,
+                                                        ))
+                                                        .corner_radius(6.0),
+                                                    )
+                                                    .on_hover_text("Copiar enlace o ruta al portapapeles")
+                                                    .clicked()
+                                                {
+                                                    ctx.copy_text(val.clone());
+                                                    copied_msg = Some(format!(
+                                                        "Enlace de «{}» copiado",
+                                                        pl.name
+                                                    ));
+                                                }
+                                            }
                                         });
                                     });
+                                    ui.add_space(2.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&origin_text)
+                                                .size(11.0)
+                                                .color(TEXT_SECONDARY),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&origin_text);
                                 });
-                            ui.add_space(4.0);
+                            ui.add_space(5.0);
                         }
                     });
+                    if let Some(msg) = copied_msg {
+                        self.show_toast(msg);
+                    }
                     if let Some(id) = delete_id {
                         self.state.playlists.retain(|p| p.id != id);
                         if self.state.active_playlist_id.as_deref() == Some(&id) {

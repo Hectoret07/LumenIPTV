@@ -257,6 +257,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updatePersisted { it.copy(bufferMs = ms) }
     }
 
+    fun showMessage(msg: String) {
+        _uiState.update { it.copy(statusMessage = msg) }
+    }
+
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
     }

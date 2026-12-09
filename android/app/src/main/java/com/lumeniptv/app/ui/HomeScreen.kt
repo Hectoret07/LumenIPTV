@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
@@ -67,6 +68,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -485,10 +488,15 @@ fun LumenRootScreen(viewModel: MainViewModel) {
     }
 
     if (showSettingsDialog) {
+        val clipboard = LocalClipboardManager.current
         SettingsDialog(
             playlists = state.persisted.playlists,
             bufferMs = state.persisted.bufferMs,
             onSelectBuffer = { viewModel.setBufferMs(it) },
+            onCopySource = { name, source ->
+                clipboard.setText(AnnotatedString(source))
+                viewModel.showMessage("Enlace de «$name» copiado")
+            },
             onDeletePlaylist = { viewModel.deletePlaylist(it) },
             onDismiss = { showSettingsDialog = false }
         )
@@ -613,6 +621,7 @@ private fun SettingsDialog(
     playlists: List<com.lumeniptv.app.data.SavedPlaylist>,
     bufferMs: Int,
     onSelectBuffer: (Int) -> Unit,
+    onCopySource: (String, String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -658,40 +667,73 @@ private fun SettingsDialog(
                 HorizontalDivider(color = LumenColors.Hairline)
                 Text("Listas guardadas", color = LumenColors.TextSecondary, fontSize = 12.5.sp)
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     playlists.forEach { pl ->
+                        val subtitle = when (pl.type) {
+                            PlaylistType.DEMO -> "Lista de prueba integrada"
+                            PlaylistType.URL -> pl.source
+                            PlaylistType.LOCAL_FILE -> "Archivo M3U importado"
+                        }
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = LumenColors.Surface
+                            shape = RoundedCornerShape(10.dp),
+                            color = LumenColors.Surface,
+                            border = BorderStroke(1.dp, LumenColors.Hairline)
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
-                                Text(
-                                    pl.name,
-                                    color = LumenColors.TextPrimary,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (pl.type != PlaylistType.DEMO) {
-                                    IconButton(
-                                        onClick = { onDeletePlaylist(pl.id) },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = "Eliminar",
-                                            tint = LumenColors.LiveRose,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        pl.name,
+                                        color = LumenColors.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (pl.type == PlaylistType.URL && pl.source.isNotBlank()) {
+                                            IconButton(
+                                                onClick = { onCopySource(pl.name, pl.source) },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.ContentCopy,
+                                                    contentDescription = "Copiar enlace",
+                                                    tint = LumenColors.Accent,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                        if (pl.type != PlaylistType.DEMO) {
+                                            IconButton(
+                                                onClick = { onDeletePlaylist(pl.id) },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Delete,
+                                                    contentDescription = "Eliminar",
+                                                    tint = LumenColors.LiveRose,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+                                Text(
+                                    text = subtitle,
+                                    color = LumenColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
