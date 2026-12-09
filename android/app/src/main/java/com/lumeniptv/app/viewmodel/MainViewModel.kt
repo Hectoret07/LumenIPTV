@@ -14,6 +14,7 @@ import com.lumeniptv.app.data.PersistedState
 import com.lumeniptv.app.data.PlaylistType
 import com.lumeniptv.app.data.SavedPlaylist
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +51,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(MainUiState(persisted = storage.loadState()))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         val activeId = _uiState.value.persisted.activePlaylistId
@@ -61,6 +63,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadPlaylist(playlistId: String) {
         val playlist = _uiState.value.persisted.playlists.find { it.id == playlistId } ?: return
+        loadJob?.cancel()
         updatePersisted { it.copy(activePlaylistId = playlistId) }
         _uiState.update {
             it.copy(
@@ -70,7 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val raw = when (playlist.type) {
@@ -164,20 +167,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addRawM3uContent(nameInput: String, rawContent: String) {
+        val trimmed = rawContent.trim()
+        if (trimmed.isEmpty()) return
+        val name = nameInput.trim().removeSuffix(".m3u8").removeSuffix(".m3u").ifBlank { "Lista TV" }
+        viewModelScope.launch {
+            val entry = withContext(Dispatchers.IO) {
+                val id = "file-${System.currentTimeMillis()}"
+                val savedPath = storage.saveLocalPlaylistContent(id, trimmed)
+                SavedPlaylist(
+                    id = id,
+                    name = name,
+                    type = PlaylistType.LOCAL_FILE,
+                    source = savedPath
+                )
+            }
+            updatePersisted { it.copy(playlists = it.playlists + entry, activePlaylistId = entry.id) }
+            loadPlaylist(entry.id)
+        }
+    }
+
     fun deletePlaylist(id: String) {
         val target = _uiState.value.persisted.playlists.find { it.id == id } ?: return
         if (target.type == PlaylistType.DEMO) return
+        val wasActive = _uiState.value.persisted.activePlaylistId == id
         if (target.type == PlaylistType.LOCAL_FILE) {
             storage.deleteLocalPlaylistFile(target.source)
         }
         val remaining = _uiState.value.persisted.playlists.filterNot { it.id == id }
-        val nextActive = if (_uiState.value.persisted.activePlaylistId == id) {
+        val nextActive = if (wasActive) {
             remaining.firstOrNull()?.id
         } else {
             _uiState.value.persisted.activePlaylistId
         }
         updatePersisted { it.copy(playlists = remaining, activePlaylistId = nextActive) }
-        if (nextActive != null && _uiState.value.persisted.activePlaylistId == nextActive) {
+        if (wasActive && nextActive != null) {
             loadPlaylist(nextActive)
         }
     }
@@ -267,8 +291,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updatePersisted(transform: (PersistedState) -> PersistedState) {
         val updated = transform(_uiState.value.persisted)
-        storage.saveState(updated)
         _uiState.update { it.copy(persisted = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            storage.saveState(updated)
+        }
     }
 
     private fun computeFiltered(state: MainUiState): List<Channel> {

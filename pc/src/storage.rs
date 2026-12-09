@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum AspectRatioMode {
+    #[default]
     Auto,
     Ratio16x9,
     Ratio4x3,
@@ -12,12 +13,6 @@ pub enum AspectRatioMode {
     Ratio16x10,
     Stretch,
     Zoom,
-}
-
-impl Default for AspectRatioMode {
-    fn default() -> Self {
-        Self::Auto
-    }
 }
 
 impl AspectRatioMode {
@@ -152,7 +147,15 @@ impl AppState {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, &json).is_ok() {
+                if std::fs::rename(&tmp, &path).is_err() {
+                    let _ = std::fs::write(&path, &json);
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            } else {
+                let _ = std::fs::write(&path, &json);
+            }
         }
     }
 

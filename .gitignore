@@ -22,3 +22,6 @@ android/.cxx/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Tizen build output
+tizen/output/

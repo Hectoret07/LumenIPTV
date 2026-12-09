@@ -219,8 +219,8 @@ unsafe extern "C" fn vlc_video_format_cb(
 
     // Request packed RGBA (4 bytes/pixel), which matches egui::ColorImage directly.
     let rgba = b"RGBA";
-    for i in 0..4 {
-        *chroma.add(i) = rgba[i] as c_char;
+    for (i, &byte) in rgba.iter().enumerate() {
+        *chroma.add(i) = byte as c_char;
     }
 
     *width = w;
@@ -666,7 +666,7 @@ unsafe fn collect_track_list(mut cur: *mut LibVlcTrackDescription) -> Vec<TrackI
 
 enum VlcCmd {
     Play {
-        channel: Channel,
+        channel: Box<Channel>,
         caching_ms: u32,
         volume: i32,
         muted: bool,
@@ -728,7 +728,7 @@ impl VlcPlayer {
 
     pub fn play(&self, channel: Channel, caching_ms: u32, volume: i32, muted: bool) {
         let _ = self.cmd_tx.send(VlcCmd::Play {
-            channel,
+            channel: Box::new(channel),
             caching_ms,
             volume,
             muted,
@@ -1118,7 +1118,9 @@ mod tests {
                     sample_rgba.copy_from_slice(&buf[center_idx..center_idx + 4]);
                 }
                 let sum_rgb: u64 = buf[..px_count * 4]
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .step_by(64)
                     .map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64)
                     .sum();

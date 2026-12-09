@@ -84,7 +84,10 @@ import com.lumeniptv.app.ui.theme.LumenColors
 import com.lumeniptv.app.viewmodel.MainViewModel
 
 @Composable
-fun LumenRootScreen(viewModel: MainViewModel) {
+fun LumenRootScreen(
+    viewModel: MainViewModel,
+    isInPipMode: Boolean = false
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -117,6 +120,8 @@ fun LumenRootScreen(viewModel: MainViewModel) {
             isFavorite = activeChannel.url in state.persisted.favorites,
             aspectRatio = state.persisted.aspectRatio,
             bufferMs = state.persisted.bufferMs,
+            isTvMode = false,
+            isInPipMode = isInPipMode,
             onBack = { viewModel.closePlayer() },
             onPrevChannel = { viewModel.playRelativeChannel(-1) },
             onNextChannel = { viewModel.playRelativeChannel(1) },

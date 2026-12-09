@@ -1,6 +1,7 @@
 use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
 use image::imageops::FilterType;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::io::Read;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,6 +20,7 @@ struct LoadedLogo {
 /// Asynchronous, bounded-memory channel logo loader and GPU texture cache.
 pub struct LogoCache {
     entries: HashMap<String, LogoEntry>,
+    loaded_order: VecDeque<String>,
     req_tx: Sender<String>,
     res_rx: Receiver<LoadedLogo>,
     in_flight: usize,
@@ -75,6 +77,7 @@ impl LogoCache {
 
         Self {
             entries: HashMap::new(),
+            loaded_order: VecDeque::new(),
             req_tx,
             res_rx,
             in_flight: 0,
@@ -99,6 +102,7 @@ impl LogoCache {
                         img,
                         TextureOptions::LINEAR,
                     );
+                    self.loaded_order.push_back(item.url.clone());
                     self.entries.insert(item.url, LogoEntry::Loaded(handle));
                 }
                 None => {
@@ -107,9 +111,16 @@ impl LogoCache {
             }
         }
 
-        // Prevent unbounded VRAM growth on giant playlists
+        // Evict oldest textures gracefully instead of clearing all visible logos at once
         if self.entries.len() > 800 {
-            self.entries.retain(|_, v| matches!(v, LogoEntry::Loading));
+            self.entries.retain(|_, v| !matches!(v, LogoEntry::Failed));
+            while self.entries.len() > 600 {
+                if let Some(oldest) = self.loaded_order.pop_front() {
+                    self.entries.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
         }
     }
 
@@ -131,12 +142,17 @@ impl LogoCache {
 }
 
 fn fetch_and_decode_logo(client: &reqwest::blocking::Client, url: &str) -> Option<ColorImage> {
+    const MAX_LOGO_BYTES: u64 = 2 * 1024 * 1024;
     let resp = client.get(url).send().ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    let bytes = resp.bytes().ok()?;
-    if bytes.len() > 2 * 1024 * 1024 {
+    if resp.content_length().is_some_and(|len| len > MAX_LOGO_BYTES) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    resp.take(MAX_LOGO_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_LOGO_BYTES {
         return None;
     }
     let dyn_img = image::load_from_memory(&bytes).ok()?;

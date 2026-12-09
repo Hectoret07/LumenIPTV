@@ -1,0 +1,25 @@
+<?xml version="1.4.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://lumeniptv.app/LumenIPTV"
+        version="1.4.0"
+        viewmodes="maximized">
+    <tizen:application id="LumenIPTV0.LumenIPTV" package="LumenIPTV0" required_version="1.4.0" />
+    <author href="https://github.com/Hectoret07/LumenIPTV">LumenIPTV</author>
+    <content src="index.html" />
+    <description>LumenIPTV — Reproductor IPTV Cinema Glass para Samsung Smart TV (Tizen AVPlay)</description>
+    <feature name="http://tizen.org/feature/screen.size.normal.1080.1920" />
+    <icon src="icon.png" />
+    <name>LumenIPTV</name>
+    <access origin="*" subdomains="true" />
+    <tizen:privilege name="http://tizen.org/privilege/internet" />
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice" />
+    <tizen:privilege name="http://developer.samsung.com/privilege/productinfo" />
+    <tizen:profile name="tv-samsung" />
+    <tizen:setting screen-orientation="landscape"
+                   context-menu="enable"
+                   background-support="disable"
+                   encryption="disable"
+                   install-location="auto"
+                   hwkey-event="enable" />
+</widget>

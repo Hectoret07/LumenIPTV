@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>LumenIPTV — Samsung Smart TV</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- Samsung Tizen WebAPIs (AVPlay, ProductInfo). Safe no-op in desktop browser preview. -->
+  <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+  <!-- Native Samsung AVPlay Hardware Video Surface (1920x1080) -->
+  <object id="av-player" type="application/avplayer"></object>
+  <!-- HTML5 Fallback Surface for Desktop Browser Preview -->
+  <video id="html-video" playsinline></video>
+
+  <!-- Subtitle Overlay (for AVPlay onsubtitlechange) -->
+  <div id="subtitle-box" class="hidden"></div>
+
+  <!-- Main 10-foot Cinema Glass TV Guide Shell -->
+  <div id="app-shell">
+    <!-- Left TV Navigation Rail -->
+    <aside id="nav-rail">
+      <div class="brand">
+        <div class="brand-icon">▶</div>
+        <div class="brand-text">
+          <div class="brand-title">Lumen<span>IPTV</span></div>
+          <div class="brand-sub">Samsung Tizen TV</div>
+        </div>
+      </div>
+
+      <nav id="rail-items">
+        <button class="rail-btn focusable active" data-zone="rail" data-action="tab-all">
+          <span class="ico">📺</span><span class="lbl">Canales</span>
+        </button>
+        <button class="rail-btn focusable" data-zone="rail" data-action="tab-favorites">
+          <span class="ico">★</span><span class="lbl">Favoritos</span>
+        </button>
+        <button class="rail-btn focusable" data-zone="rail" data-action="tab-recents">
+          <span class="ico">⏱</span><span class="lbl">Recientes</span>
+        </button>
+        <button class="rail-btn focusable" data-zone="rail" data-action="tab-playlists">
+          <span class="ico">🔗</span><span class="lbl">Mis Listas</span>
+        </button>
+        <button class="rail-btn focusable" data-zone="rail" data-action="reload">
+          <span class="ico">↻</span><span class="lbl">Recargar</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="hint-row"><span class="key-pill">OK</span> Reproducir</div>
+        <div class="hint-row"><span class="key-pill">CH±</span> Cambiar canal</div>
+        <div class="hint-row"><span class="key-pill">◀▶▲▼</span> Navegar</div>
+        <div class="hint-row"><span class="key-pill">BACK</span> Volver</div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main id="main-stage">
+      <!-- Channel Guide View -->
+      <section id="view-channels">
+        <header class="stage-header">
+          <div>
+            <h1 id="stage-title">Canales de Prueba (Demo)</h1>
+            <p id="stage-subtitle">Cargando canales...</p>
+          </div>
+          <div class="search-wrap">
+            <input id="search-input" class="focusable" data-zone="search" type="text" placeholder="Buscar canal..." />
+          </div>
+        </header>
+
+        <div id="category-bar"></div>
+        <div id="channel-grid"></div>
+      </section>
+
+      <!-- Playlists Manager View -->
+      <section id="view-playlists" class="hidden">
+        <header class="stage-header">
+          <div>
+            <h1>Mis Listas M3U / M3U8</h1>
+            <p>Añade una URL M3U/M3U8 o selecciona una lista guardada</p>
+          </div>
+        </header>
+
+        <div class="add-playlist-card">
+          <div class="form-row">
+            <input id="pl-name" class="focusable" data-zone="playlists" type="text" placeholder="Nombre de la lista (opcional)" />
+            <input id="pl-url" class="focusable" data-zone="playlists" type="url" placeholder="https://ejemplo.com/lista.m3u8" />
+            <button id="btn-add-url" class="primary-btn focusable" data-zone="playlists">Añadir y Cargar</button>
+          </div>
+          <div class="form-hint">Consejo: en listas largas usa un acortador (ej. bit.ly / tinyurl) para teclearlo más rápido con el mando Samsung.</div>
+        </div>
+
+        <div id="playlist-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Fullscreen Player HUD Overlay -->
+  <div id="player-hud" class="hidden">
+    <div class="hud-top">
+      <div class="hud-title-group">
+        <span class="live-badge">● EN VIVO</span>
+        <div>
+          <div id="hud-channel-name">Canal</div>
+          <div id="hud-channel-group">Categoría</div>
+        </div>
+      </div>
+      <div class="hud-badges">
+        <span id="hud-engine-badge" class="pill-badge">AVPlay</span>
+        <span id="hud-aspect-badge" class="pill-badge">Auto</span>
+      </div>
+    </div>
+
+    <div id="hud-loader" class="hud-center-card hidden">
+      <div class="spinner"></div>
+      <div id="hud-loader-text">Conectando canal...</div>
+    </div>
+
+    <div id="hud-error" class="hud-center-card error hidden">
+      <div class="err-title">Stream no disponible</div>
+      <div id="hud-error-text">No se pudo reproducir este enlace.</div>
+      <div class="err-actions">
+        <button id="btn-retry" class="primary-btn focusable" data-zone="player">Reintentar</button>
+        <button id="btn-err-next" class="secondary-btn focusable" data-zone="player">Siguiente canal</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="hud-controls">
+        <button id="btn-prev" class="hud-btn focusable" data-zone="player">⏮ Anterior</button>
+        <button id="btn-playpause" class="hud-btn primary focusable" data-zone="player">⏸ Pausa</button>
+        <button id="btn-next" class="hud-btn focusable" data-zone="player">⏭ Siguiente</button>
+        <button id="btn-fav" class="hud-btn focusable" data-zone="player"><span class="dot red"></span> ★ Favorito</button>
+        <button id="btn-audio" class="hud-btn focusable" data-zone="player"><span class="dot green"></span> Audio</button>
+        <button id="btn-subs" class="hud-btn focusable" data-zone="player"><span class="dot yellow"></span> CC</button>
+        <button id="btn-aspect" class="hud-btn focusable" data-zone="player"><span class="dot blue"></span> Aspecto</button>
+        <button id="btn-back-guide" class="hud-btn focusable" data-zone="player">☰ Guía</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast OSD -->
+  <div id="toast" class="hidden"></div>
+
+  <script src="js/m3u.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

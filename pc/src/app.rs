@@ -413,7 +413,7 @@ impl LumenApp {
                 let byte_len = (w as usize) * (h as usize) * 4;
                 if self.video_frame_buf.len() >= byte_len {
                     // Ensure alpha channel is always fully opaque (some swscale decoders leave A=0)
-                    for px in self.video_frame_buf[..byte_len].chunks_exact_mut(4) {
+                    for px in self.video_frame_buf[..byte_len].as_chunks_mut::<4>().0 {
                         px[3] = 255;
                     }
                     let img = ColorImage::from_rgba_unmultiplied(
@@ -2499,7 +2499,7 @@ fn render_channel_card(
         Align2::LEFT_CENTER,
         &ch.name,
         FontId::proportional(13.5),
-        if is_active { TEXT_PRIMARY } else { TEXT_PRIMARY },
+        if is_active { Color32::WHITE } else { TEXT_PRIMARY },
     );
 
     let sub = if is_active {

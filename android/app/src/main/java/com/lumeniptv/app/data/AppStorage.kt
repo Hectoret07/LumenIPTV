@@ -32,7 +32,13 @@ class AppStorage(private val context: Context) {
 
     fun saveState(state: PersistedState) {
         runCatching {
-            stateFile.writeText(json.encodeToString(state))
+            val encoded = json.encodeToString(state)
+            val tmp = File(context.filesDir, "lumen_iptv_state.json.tmp")
+            tmp.writeText(encoded)
+            if (!tmp.renameTo(stateFile)) {
+                stateFile.writeText(encoded)
+                tmp.delete()
+            }
         }
     }
 

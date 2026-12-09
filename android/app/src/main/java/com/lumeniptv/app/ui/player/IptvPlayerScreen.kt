@@ -94,8 +94,17 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -152,6 +161,8 @@ fun IptvPlayerScreen(
     isFavorite: Boolean,
     aspectRatio: AspectRatioMode,
     bufferMs: Int,
+    isTvMode: Boolean = false,
+    isInPipMode: Boolean = false,
     onBack: () -> Unit,
     onPrevChannel: () -> Unit,
     onNextChannel: () -> Unit,
@@ -160,6 +171,7 @@ fun IptvPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
@@ -361,12 +373,92 @@ fun IptvPlayerScreen(
         }
     }
 
+    // Pause local playback when app goes to background (unless in PiP or casting to TV)
+    var wasPlayingBeforeStop by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner, exoPlayer, isInPipMode, castState.isConnected) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (!isInPipMode && !castState.isConnected) {
+                        wasPlayingBeforeStop = exoPlayer.isPlaying
+                        exoPlayer.pause()
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (wasPlayingBeforeStop && !castState.isConnected) {
+                        wasPlayingBeforeStop = false
+                        exoPlayer.play()
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     // Main Video Stage
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(LumenColors.Void)
             .clipToBounds()
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                    Key.ChannelUp, Key.PageUp -> {
+                        onNextChannel()
+                        showControls = true
+                        true
+                    }
+                    Key.ChannelDown, Key.PageDown -> {
+                        onPrevChannel()
+                        showControls = true
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        if (!showControls && activeSheet == PlayerSheet.NONE) {
+                            onNextChannel()
+                            showControls = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionDown -> {
+                        if (!showControls && activeSheet == PlayerSheet.NONE) {
+                            onPrevChannel()
+                            showControls = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionCenter, Key.Enter -> {
+                        if (!showControls && activeSheet == PlayerSheet.NONE) {
+                            showControls = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.MediaPlayPause, Key.Spacebar -> {
+                        if (castState.isConnected) {
+                            castController.toggleRemotePlayPause()
+                        } else if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                        } else {
+                            exoPlayer.play()
+                        }
+                        showControls = true
+                        true
+                    }
+                    else -> false
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -603,9 +695,9 @@ fun IptvPlayerScreen(
             }
         }
 
-        // Floating Cinema Glass HUD (Top + Bottom Scrims & Controls)
+        // Floating Cinema Glass HUD (Top + Bottom Scrims & Controls) — hidden automatically in PiP
         AnimatedVisibility(
-            visible = showControls || errorMessage != null,
+            visible = !isInPipMode && (showControls || errorMessage != null),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -698,21 +790,23 @@ fun IptvPlayerScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
-                        IconButton(
-                            onClick = {
-                                castController.refreshRoutes()
-                                activeSheet = PlayerSheet.CAST
+                        if (!isTvMode) {
+                            IconButton(
+                                onClick = {
+                                    castController.refreshRoutes()
+                                    activeSheet = PlayerSheet.CAST
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (castState.isConnected) {
+                                        Icons.Filled.CastConnected
+                                    } else {
+                                        Icons.Filled.Cast
+                                    },
+                                    contentDescription = "Transmitir a la TV",
+                                    tint = if (castState.isConnected) LumenColors.Accent else LumenColors.TextPrimary
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = if (castState.isConnected) {
-                                    Icons.Filled.CastConnected
-                                } else {
-                                    Icons.Filled.Cast
-                                },
-                                contentDescription = "Transmitir a la TV",
-                                tint = if (castState.isConnected) LumenColors.Accent else LumenColors.TextPrimary
-                            )
                         }
 
                         IconButton(onClick = onToggleFavorite) {
@@ -870,23 +964,25 @@ fun IptvPlayerScreen(
                                         highlighted = aspectRatio != AspectRatioMode.AUTO,
                                         onClick = { activeSheet = PlayerSheet.ASPECT }
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            isLandscape = !isLandscape
-                                            activity?.requestedOrientation = if (isLandscape) {
-                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                            } else {
-                                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                            }
-                                        },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.ScreenRotation,
-                                            contentDescription = "Rotar pantalla",
-                                            tint = LumenColors.TextPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                    if (!isTvMode) {
+                                        IconButton(
+                                            onClick = {
+                                                isLandscape = !isLandscape
+                                                activity?.requestedOrientation = if (isLandscape) {
+                                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                                } else {
+                                                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                                }
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ScreenRotation,
+                                                contentDescription = "Rotar pantalla",
+                                                tint = LumenColors.TextPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
