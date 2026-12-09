@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.LumenIPTV" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#06080D</item>
+        <item name="android:statusBarColor">#0A0D15</item>
+        <item name="android:navigationBarColor">#0A0D15</item>
+    </style>
+</resources>

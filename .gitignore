@@ -1,0 +1,22 @@
+# Rust / PC
+pc/target/
+*.log
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.idea/
+android/*.iml
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
