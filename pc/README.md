@@ -35,6 +35,9 @@ cargo run
 # Compilar ejecutable optimizado (release)
 cargo build --release
 .\target\release\lumen-iptv.exe
+
+# Generar instalador autocontenido de Windows (con Inno Setup 6 y runtime LibVLC filtrado)
+.\installer\build_installer.ps1 -Version "1.2.0"
 ```
 
 ## Atajos de teclado

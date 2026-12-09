@@ -1,5 +1,7 @@
 # Rust / PC
 pc/target/
+pc/installer/staging/
+pc/installer/output/
 *.log
 
 # Android / Gradle
