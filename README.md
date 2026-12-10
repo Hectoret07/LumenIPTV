@@ -1,10 +1,10 @@
 # LumenIPTV
 
-Reproductor IPTV multiplataforma en un único repositorio con estética **Cinema Glass** unificada para **Windows**, **Android**, **Android TV / Google TV** y **Samsung Smart TV (Tizen)**.
+Reproductor IPTV multiplataforma en un único repositorio con estética **Cinema Glass** unificada para **Windows**, **Android**, **Android TV / Google TV**, **Android Auto (estacionado)** y **Samsung Smart TV (Tizen)**.
 
 Descarga los binarios listos para usar desde [**GitHub Releases**](https://github.com/Hectoret07/LumenIPTV/releases/latest):
 - **Windows 64-bit:** `LumenIPTV-Setup-v1.4.0-x64.exe` *(instalador autocontenido con LibVLC incluido, sin requisitos previos)*
-- **Android y Android TV / Google TV:** `LumenIPTV-v1.4.0-Android.apk` *(APK universal móvil + TV)*
+- **Android, Android TV y Android Auto:** `LumenIPTV-v1.5.0-Android.apk` *(APK universal móvil + TV + coche estacionado)*
 - **Samsung Smart TV (Tizen):** `LumenIPTV-v1.4.0-SamsungTizen.wgt` *(paquete Tizen Web con motor hardware AVPlay)*
 
 ---
@@ -37,6 +37,7 @@ Descarga los binarios listos para usar desde [**GitHub Releases**](https://githu
 - **Android y Android TV / Google TV (`android/`):**
   - **Cast a la TV integrado (`LocalCastProxy`):** descubre **Chromecast / Google TV / Android TV** en tu Wi-Fi y usa un proxy HTTP local con CORS + conversión automática **MPEG-TS → HLS en vivo** para que cualquier canal IPTV funcione en la TV; incluye también accesos a Miracast / Smart View y apps externas.
   - **Modo Android TV automático (`LEANBACK_LAUNCHER` + banner TV):** interfaz 10-foot controlada con mando D-Pad (`CH±`, flechas, `OK`) y **carga de listas por código QR desde el móvil** sin teclear con el mando.
+  - **Soporte Android Auto (estacionado):** `CarAppService` nativo con menús de Favoritos, Recientes, Categorías y Listas (paginados según el límite del coche) y reproductor ExoPlayer directo en `SurfaceCallback` con pausa automática en movimiento (requiere activar *Fuentes desconocidas* en Android Auto).
   - **Picture-in-Picture (PiP)** automático en móvil con ocultación inteligente del HUD.
 - **Samsung Smart TV (`tizen/`):**
   - Interfaz 10-foot controlada con **mando Samsung** (`▲▼◀▶`, `OK`, `Volver`, `CH±` y botones de colores Rojo/Verde/Amarillo/Azul para Favoritos, Audio, Subtítulos y Aspecto).

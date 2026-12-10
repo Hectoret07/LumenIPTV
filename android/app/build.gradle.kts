@@ -13,8 +13,8 @@ android {
         applicationId = "com.lumeniptv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -72,6 +72,10 @@ dependencies {
     // Google Cast & MediaRouter (Cast to TV / Chromecast / Android TV)
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+
+    // Android Auto (Android for Cars App Library — parked-only Surface video + native car menus)
+    implementation("androidx.car.app:app:1.4.0")
+    implementation("androidx.car.app:app-projected:1.4.0")
 
     // Jetpack Compose + Material 3
     implementation("androidx.compose.ui:ui")
