@@ -4,7 +4,7 @@ Reproductor IPTV multiplataforma en un único repositorio con estética **Cinema
 
 Descarga los binarios listos para usar desde [**GitHub Releases**](https://github.com/Hectoret07/LumenIPTV/releases/latest):
 - **Windows 64-bit:** `LumenIPTV-Setup-v1.4.0-x64.exe` *(instalador autocontenido con LibVLC incluido, sin requisitos previos)*
-- **Android y Android TV / Google TV:** `LumenIPTV-v1.4.0-Android-TV.apk` *(APK universal móvil + TV)*
+- **Android y Android TV / Google TV:** `LumenIPTV-v1.4.0-Android.apk` *(APK universal móvil + TV)*
 - **Samsung Smart TV (Tizen):** `LumenIPTV-v1.4.0-SamsungTizen.wgt` *(paquete Tizen Web con motor hardware AVPlay)*
 
 ---
